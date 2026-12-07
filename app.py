@@ -1,5 +1,7 @@
 ﻿import os
 import uuid
+import sqlite3
+from datetime import datetime, timedelta
 import base64
 from flask import Flask, render_template, request, jsonify, send_from_directory
 from werkzeug.utils import secure_filename
@@ -9,6 +11,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 SAMPLE_FOLDER = os.path.join(BASE_DIR, 'static', 'samples')
 MODEL_PATH = os.path.join(BASE_DIR, 'best.pt')
+DATABASE_PATH = os.path.join(BASE_DIR, 'database.db')
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp'}
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024
@@ -32,6 +35,56 @@ else:
     print(f'Warning: File {MODEL_PATH} tidak ditemukan.')
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+def init_database():
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS riwayat_deteksi (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            image_url TEXT NOT NULL,
+            nama_sampah TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            saran TEXT,
+            sumber TEXT,
+            created_at TEXT NOT NULL
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+def simpan_riwayat(image_url, nama_sampah, confidence, saran, sumber):
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO riwayat_deteksi (
+            image_url,
+            nama_sampah,
+            confidence,
+            saran,
+            sumber,
+            created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (
+        image_url,
+        nama_sampah,
+        confidence,
+        saran,
+        sumber,
+        datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    ))
+
+    conn.commit()
+    conn.close()
+
+def get_db_connection():
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 @app.route('/')
 def index():
     return render_template('index.html', samples=SAMPLE_DATA)
@@ -67,6 +120,14 @@ def deteksi():
                         pesan = f'Hasil klasifikasi: {prediksi} (Keyakinan: {confidence}%).'
                     saran = SARAN.get(prediksi, 'Periksa kategori sampah.')
                     hasil = f'/static/samples/{clean_name}'
+
+                    simpan_riwayat(
+                        hasil,
+                        prediksi,
+                        confidence,
+                        saran,
+                        'Sampel'
+                    )
                 except Exception as e:
                     pesan = f'Gagal menganalisis: {e}'
         else:
@@ -99,6 +160,14 @@ def deteksi():
                     pesan = f'Hasil klasifikasi: {prediksi}. Keyakinan: {confidence}%.'
                 saran = SARAN.get(prediksi, 'Periksa kategori sampah.')
                 hasil = f'/uploads/{filename}'
+
+                simpan_riwayat(
+                    hasil,
+                    prediksi,
+                    confidence,
+                    saran,
+                    'Unggah'
+                )
             except Exception as e:
                 pesan = 'Gagal memproses gambar.'
                 if os.path.exists(filepath): os.remove(filepath)
@@ -155,13 +224,176 @@ def predict_api():
         confidence = round(conf_val, 1)
         prediksi = 'Sampah Tidak Terdeteksi / Ragu-ragu' if confidence < CONFIDENCE_THRESHOLD else TERJEMAHAN.get(nama_kelas.lower(), nama_kelas.title())
         saran = SARAN.get(prediksi, 'Periksa kategori sampah.')
-        return jsonify({'success': True, 'class': prediksi, 'label': prediksi, 'confidence': confidence, 'saran': saran, 'image_url': image_url})
+        sumber = 'Sampel' if request.is_json and request.get_json().get('sample') else 'Unggah'
+
+        simpan_riwayat(
+            image_url,
+            prediksi,
+            confidence,
+            saran,
+            sumber
+        )
+
+        return jsonify({
+            'success': True,
+            'class': prediksi,
+            'label': prediksi,
+            'confidence': confidence,
+            'saran': saran,
+            'image_url': image_url
+        })
     except Exception as e:
-        if is_temp and filepath and os.path.exists(filepath): os.remove(filepath)
-        return jsonify({'success': False, 'error': 'Gagal memproses gambar.'}), 500
+        if is_temp and filepath and os.path.exists(filepath):
+            os.remove(filepath)
+
+        return jsonify({
+            'success': False,
+            'error': 'Gagal memproses gambar.'
+        }), 500
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
-    return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+    return send_from_directory(app.config['UPLOAD_FOLDER'], filename)   
+@app.route('/api/admin/dashboard', methods=['GET'])
+def admin_dashboard():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    # Total seluruh deteksi
+    cursor.execute("""
+        SELECT COUNT(*) AS total
+        FROM riwayat_deteksi
+    """)
+    total_deteksi = cursor.fetchone()['total']
+
+    # Jumlah deteksi berdasarkan kategori
+    cursor.execute("""
+        SELECT nama_sampah, COUNT(*) AS jumlah
+        FROM riwayat_deteksi
+        GROUP BY nama_sampah
+        ORDER BY jumlah DESC
+    """)
+    kategori = [
+        dict(row) for row in cursor.fetchall()
+    ]
+
+    # Aktivitas deteksi 7 hari terakhir
+    cursor.execute("""
+        SELECT
+            DATE(created_at) AS tanggal,
+            COUNT(*) AS jumlah
+        FROM riwayat_deteksi
+        WHERE DATE(created_at) >= DATE('now', '-6 days', 'localtime')
+        GROUP BY DATE(created_at)
+        ORDER BY tanggal ASC
+    """)
+    aktivitas = [
+        dict(row) for row in cursor.fetchall()
+    ]
+
+    # Lima deteksi terbaru
+    cursor.execute("""
+        SELECT *
+        FROM riwayat_deteksi
+        ORDER BY id DESC
+        LIMIT 5
+    """)
+    terbaru = [
+        dict(row) for row in cursor.fetchall()
+    ]
+
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'total_deteksi': total_deteksi,
+        'kategori': kategori,
+        'aktivitas_7_hari': aktivitas,
+        'deteksi_terbaru': terbaru
+    })
+
+# ==========================================
+# API ADMIN - RIWAYAT DETEKSI
+# ==========================================
+
+@app.route('/api/admin/riwayat', methods=['GET'])
+def admin_riwayat():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    # Parameter pencarian dan filter
+    keyword = request.args.get('search', '').strip()
+    kategori = request.args.get('kategori', '').strip()
+
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+        limit = min(100, max(1, int(request.args.get('limit', 10))))
+    except ValueError:
+        conn.close()
+        return jsonify({
+            'success': False,
+            'error': 'Parameter halaman atau limit tidak valid.'
+        }), 400
+
+    offset = (page - 1) * limit
+
+    # Kondisi pencarian
+    conditions = []
+    params = []
+
+    if keyword:
+        conditions.append(
+            "(nama_sampah LIKE ? OR sumber LIKE ?)"
+        )
+        params.extend([
+            f'%{keyword}%',
+            f'%{keyword}%'
+        ])
+
+    if kategori:
+        conditions.append("nama_sampah = ?")
+        params.append(kategori)
+
+    where_clause = (
+        "WHERE " + " AND ".join(conditions)
+        if conditions else ""
+    )
+
+    # Menghitung total data sesuai filter
+    cursor.execute(f"""
+        SELECT COUNT(*) AS total
+        FROM riwayat_deteksi
+        {where_clause}
+    """, params)
+
+    total_data = cursor.fetchone()['total']
+
+    # Mengambil data riwayat
+    cursor.execute(f"""
+        SELECT *
+        FROM riwayat_deteksi
+        {where_clause}
+        ORDER BY id DESC
+        LIMIT ? OFFSET ?
+    """, params + [limit, offset])
+
+    riwayat = [
+        dict(row) for row in cursor.fetchall()
+    ]
+
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'data': riwayat,
+        'pagination': {
+            'page': page,
+            'limit': limit,
+            'total_data': total_data,
+            'total_halaman': (total_data + limit - 1) // limit
+        }
+    })
+
 if __name__ == '__main__':
+    init_database()
     app.run(debug=True, port=5000)
 
