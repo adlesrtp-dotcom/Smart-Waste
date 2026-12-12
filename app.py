@@ -194,19 +194,27 @@ def admin_logout():
 @login_required
 def admin_dashboard_page():
     return render_template('admin/dashboard.html')
+
 @app.route('/admin/riwayat')
 @login_required
 def admin_riwayat_page():
     return render_template('admin/riwayat.html')
-@app.route('/')
+
+
 @app.route('/admin/dataset')
 @login_required
 def admin_dataset_page():
     return render_template('admin/dataset.html')
+
+
+@app.route('/')
 def index():
     return render_template('index.html', samples=SAMPLE_DATA)
+
+
 @app.route('/deteksi', methods=['GET', 'POST'])
 def deteksi():
+
     pesan = None
     hasil = None
     prediksi = None
