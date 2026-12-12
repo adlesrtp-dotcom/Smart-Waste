@@ -1,0 +1,333 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Riwayat Deteksi | SmartWaste</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+
+    
+</head>
+
+<body class="admin-page">
+
+    <aside class="admin-sidebar">
+        <div class="sidebar-brand">
+            <div class="brand-icon">♻</div>
+            <div>
+                <h2>SmartWaste</h2>
+                <span>ADMIN PANEL</span>
+            </div>
+        </div>
+
+        <div class="sidebar-menu">
+            <p class="menu-label">MENU UTAMA</p>
+
+            <a href="{{ url_for('admin_dashboard_page') }}" class="menu-link">
+                <span>▦</span> Dashboard
+            </a>
+
+            <a href="{{ url_for('admin_dataset_page') }}" class="menu-link">
+                <span>▤</span> Dataset & Model AI
+            </a>
+            
+            <a href="{{ url_for('admin_riwayat_page') }}" class="menu-link active">
+                <span>◷</span> Riwayat Deteksi
+            </a>
+        </div>
+
+        <div class="sidebar-bottom">
+            <div class="admin-profile">
+                <div class="profile-avatar">A</div>
+                <div>
+                    <strong>{{ session.get('admin_username', 'Admin') }}</strong>
+                    <small>Administrator</small>
+                </div>
+            </div>
+
+            <form method="POST" action="{{ url_for('admin_logout') }}">
+                <button type="submit" class="logout-button">
+                    ↪ Keluar
+                </button>
+            </form>
+        </div>
+    </aside>
+
+    <main class="admin-main">
+
+        <header class="admin-header">
+            <div>
+                <h1>Riwayat Deteksi</h1>
+                <p>Kelola dan telusuri aktivitas klasifikasi sampah SmartWaste.</p>
+            </div>
+
+            <div class="header-date" id="currentDate"></div>
+        </header>
+
+        <section class="history-content">
+
+            <div class="history-toolbar">
+                <div class="history-search">
+                    <input
+                        type="search"
+                        id="historySearch"
+                        placeholder="Cari kategori atau sumber deteksi..."
+                    >
+                </div>
+
+                <select id="historyCategory">
+                    <option value="">Semua Kategori</option>
+                    <option value="Kardus">Kardus</option>
+                    <option value="Kaca">Kaca</option>
+                    <option value="Logam">Logam</option>
+                    <option value="Kertas">Kertas</option>
+                    <option value="Plastik">Plastik</option>
+                    <option value="Sampah Tidak Terdeteksi / Ragu-ragu">Tidak Terdeteksi</option>
+                </select>
+            </div>
+
+            <div class="history-card">
+
+                <div class="history-card-heading">
+                    <h3>Data Aktivitas Deteksi</h3>
+                    <p>Daftar hasil klasifikasi yang telah dilakukan pengguna.</p>
+                </div>
+
+                <div class="history-table-wrapper">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>No.</th>
+                                <th>Gambar</th>
+                                <th>Kategori Sampah</th>
+                                <th>Confidence</th>
+                                <th>Sumber</th>
+                                <th>Waktu Deteksi</th>
+                            </tr>
+                        </thead>
+
+                        <tbody id="historyTableBody">
+                            <tr>
+                                <td colspan="6" class="history-loading">
+                                    Memuat data riwayat...
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="history-footer">
+                    <div class="history-info" id="historyInfo">
+                        Memuat data...
+                    </div>
+
+                    <div class="history-pagination" id="historyPagination"></div>
+                </div>
+
+            </div>
+        </section>
+    </main>
+
+    <script>
+        document.getElementById('currentDate').textContent =
+            new Date().toLocaleDateString('id-ID', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric'
+            });
+
+        let currentPage = 1;
+        const limit = 10;
+        let searchTimer;
+
+        const tableBody = document.getElementById('historyTableBody');
+        const searchInput = document.getElementById('historySearch');
+        const categorySelect = document.getElementById('historyCategory');
+        const historyInfo = document.getElementById('historyInfo');
+        const pagination = document.getElementById('historyPagination');
+
+        function escapeHTML(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[char]);
+        }
+
+        function formatDate(value) {
+            if (!value) return '-';
+
+            const date = new Date(value.replace(' ', 'T'));
+
+            if (Number.isNaN(date.getTime())) {
+                return escapeHTML(value);
+            }
+
+            return date.toLocaleString('id-ID', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        async function loadHistory() {
+            tableBody.innerHTML = `
+                <tr>
+                    <td colspan="6" class="history-loading">
+                        Memuat data riwayat...
+                    </td>
+                </tr>`;
+
+            const params = new URLSearchParams({
+                page: currentPage,
+                limit: limit,
+                search: searchInput.value.trim(),
+                kategori: categorySelect.value
+            });
+
+            try {
+                const response = await fetch(`/api/admin/riwayat?${params}`);
+
+                if (response.redirected) {
+                    window.location.href = response.url;
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error('Gagal mengambil data riwayat.');
+                }
+
+                const result = await response.json();
+
+                if (!result.success) {
+                    throw new Error(result.error || 'Data tidak tersedia.');
+                }
+
+                renderHistory(result.data);
+                renderPagination(result.pagination);
+
+            } catch (error) {
+                console.error(error);
+
+                tableBody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="history-error">
+                            ${escapeHTML(error.message)}
+                        </td>
+                    </tr>`;
+
+                historyInfo.textContent = 'Gagal memuat data.';
+                pagination.innerHTML = '';
+            }
+        }
+
+        function renderHistory(data) {
+            if (!data || data.length === 0) {
+                tableBody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="history-empty">
+                            Belum ada riwayat deteksi yang sesuai.
+                        </td>
+                    </tr>`;
+                return;
+            }
+
+            tableBody.innerHTML = data.map((item, index) => {
+                const nomor = (currentPage - 1) * limit + index + 1;
+                const confidence = Number(item.confidence);
+                const confidenceText = Number.isFinite(confidence)
+                    ? confidence.toFixed(1) + '%' : '-';
+
+                return `
+                    <tr>
+                        <td>${nomor}</td>
+
+                        <td>
+                            <img
+                                src="${escapeHTML(item.image_url)}"
+                                alt="Foto sampah"
+                                class="history-image"
+                                onerror="this.style.visibility='hidden'"
+                            >
+                        </td>
+
+                        <td>
+                            <span class="history-category">
+                                ${escapeHTML(item.nama_sampah)}
+                            </span>
+                        </td>
+
+                        <td>${confidenceText}</td>
+
+                        <td>
+                            <span class="history-source">
+                                ${escapeHTML(item.sumber || '-')}
+                            </span>
+                        </td>
+
+                        <td>${formatDate(item.created_at)}</td>
+                    </tr>`;
+            }).join('');
+        }
+
+        function renderPagination(info) {
+            const total = Number(info.total_data || 0);
+            const page = Number(info.page || 1);
+            const totalPages = Number(info.total_halaman || 0);
+
+            historyInfo.textContent = total
+                ? `Menampilkan ${Math.min((page - 1) * limit + 1, total)}–${Math.min(page * limit, total)} dari ${total} data`
+                : 'Tidak ada data riwayat.';
+
+            if (totalPages <= 1) {
+                pagination.innerHTML = '';
+                return;
+            }
+
+            pagination.innerHTML = `
+                <button ${page <= 1 ? 'disabled' : ''}
+                    onclick="changePage(${page - 1})">
+                    Sebelumnya
+                </button>
+
+                <button class="current" disabled>
+                    ${page} / ${totalPages}
+                </button>
+
+                <button ${page >= totalPages ? 'disabled' : ''}
+                    onclick="changePage(${page + 1})">
+                    Selanjutnya
+                </button>
+            `;
+        }
+
+        function changePage(page) {
+            currentPage = page;
+            loadHistory();
+        }
+
+        searchInput.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+
+            searchTimer = setTimeout(() => {
+                currentPage = 1;
+                loadHistory();
+            }, 350);
+        });
+
+        categorySelect.addEventListener('change', () => {
+            currentPage = 1;
+            loadHistory();
+        });
+
+        loadHistory();
+    </script>
+
+</body>
+</html>

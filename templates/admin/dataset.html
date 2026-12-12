@@ -1,0 +1,299 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dataset & Model AI | SmartWaste</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+</head>
+
+<body class="admin-page">
+
+    <aside class="admin-sidebar">
+        <div class="sidebar-brand">
+            <div class="brand-icon">♻</div>
+            <div>
+                <h2>SmartWaste</h2>
+                <span>ADMIN PANEL</span>
+            </div>
+        </div>
+
+        <div class="sidebar-menu">
+            <p class="menu-label">MENU UTAMA</p>
+
+            <a href="{{ url_for('admin_dashboard_page') }}" class="menu-link">
+                <span>▦</span> Dashboard
+            </a>
+
+            <a href="{{ url_for('admin_dataset_page') }}" class="menu-link active">
+                <span>▤</span> Dataset & Model AI
+            </a>
+
+            <a href="{{ url_for('admin_riwayat_page') }}" class="menu-link">
+                <span>◷</span> Riwayat Deteksi
+            </a>
+        </div>
+
+        <div class="sidebar-bottom">
+            <div class="admin-profile">
+                <div class="profile-avatar">A</div>
+                <div>
+                    <strong>{{ session.get('admin_username', 'Admin') }}</strong>
+                    <small>Administrator</small>
+                </div>
+            </div>
+
+            <form method="POST" action="{{ url_for('admin_logout') }}">
+                <button type="submit" class="logout-button">
+                    ↪ Keluar
+                </button>
+            </form>
+        </div>
+    </aside>
+
+    <main class="admin-main">
+
+        <header class="admin-header">
+            <div>
+                <h1>Dataset & Model AI</h1>
+                <p>Informasi dataset dan model klasifikasi sampah SmartWaste.</p>
+            </div>
+
+            <div class="header-date" id="currentDate"></div>
+        </header>
+
+        <section class="dataset-content">
+
+            <div class="dataset-section-heading">
+                <h2>Informasi Model AI</h2>
+                <p>Model computer vision yang digunakan untuk klasifikasi sampah.</p>
+            </div>
+
+            <div class="dataset-stats-grid">
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">♧</div>
+                    <div>
+                        <p>Nama Model</p>
+                        <h3 id="modelName">Memuat...</h3>
+                        <small>Arsitektur klasifikasi</small>
+                    </div>
+                </div>
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">◉</div>
+                    <div>
+                        <p>Status Model</p>
+                        <h3 id="modelStatus">Memuat...</h3>
+                        <small id="modelFile">File model</small>
+                    </div>
+                </div>
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">▣</div>
+                    <div>
+                        <p>Ukuran Model</p>
+                        <h3 id="modelSize">-</h3>
+                        <small>Ukuran file model</small>
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="dataset-section-heading">
+                <h2>Informasi Dataset</h2>
+                <p>Dataset TrashNet yang digunakan dalam proses pelatihan model.</p>
+            </div>
+
+            <div class="dataset-stats-grid">
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">▤</div>
+                    <div>
+                        <p>Total Gambar</p>
+                        <h3 id="datasetTotal">-</h3>
+                        <small>Seluruh data gambar</small>
+                    </div>
+                </div>
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">▦</div>
+                    <div>
+                        <p>Data Training</p>
+                        <h3 id="datasetTrain">-</h3>
+                        <small>Data pelatihan</small>
+                    </div>
+                </div>
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">◷</div>
+                    <div>
+                        <p>Data Validasi</p>
+                        <h3 id="datasetVal">-</h3>
+                        <small>Data validasi</small>
+                    </div>
+                </div>
+
+                <div class="dataset-info-card">
+                    <div class="dataset-info-icon">✓</div>
+                    <div>
+                        <p>Data Pengujian</p>
+                        <h3 id="datasetTest">-</h3>
+                        <small>Data pengujian</small>
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="dataset-detail-grid">
+
+                <div class="dataset-panel">
+                    <div class="dataset-panel-heading">
+                        <h3>Kelas Klasifikasi</h3>
+                        <p>Lima kategori sampah yang dikenali model.</p>
+                    </div>
+
+                    <div class="class-list" id="classList">
+                        <p>Memuat kelas...</p>
+                    </div>
+                </div>
+
+                <div class="dataset-panel">
+                    <div class="dataset-panel-heading">
+                        <h3>Evaluasi Model</h3>
+                        <p>Ringkasan hasil pengujian model pada data test.</p>
+                    </div>
+
+                    <div class="evaluation-highlight">
+                        <span>Akurasi Pengujian</span>
+                        <strong id="modelAccuracy">-</strong>
+                    </div>
+
+                    <div class="evaluation-row">
+                        <span>Jumlah data uji</span>
+                        <strong id="evaluationTotal">-</strong>
+                    </div>
+
+                    <div class="evaluation-row">
+                        <span>Ukuran input</span>
+                        <strong id="modelInput">-</strong>
+                    </div>
+
+                    <div class="evaluation-row">
+                        <span>Ambang confidence</span>
+                        <strong id="modelThreshold">-</strong>
+                    </div>
+                </div>
+
+            </div>
+
+            <div id="datasetError" class="dataset-error" hidden>
+                Gagal mengambil informasi dataset dan model.
+            </div>
+
+        </section>
+    </main>
+
+    <script>
+        document.getElementById('currentDate').textContent =
+            new Date().toLocaleDateString('id-ID', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric'
+            });
+
+        async function loadDataset() {
+            const errorBox = document.getElementById('datasetError');
+
+            try {
+                const response = await fetch('/api/admin/dataset');
+
+                if (response.redirected) {
+                    window.location.href = response.url;
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error('Gagal mengambil informasi dataset.');
+                }
+
+                const result = await response.json();
+
+                if (!result.success) {
+                    throw new Error('Informasi dataset tidak tersedia.');
+                }
+
+                const model = result.model;
+                const dataset = result.dataset;
+                const evaluasi = result.evaluasi;
+
+                document.getElementById('modelName').textContent = model.nama;
+                document.getElementById('modelStatus').textContent = model.status;
+                document.getElementById('modelFile').textContent = model.file;
+                document.getElementById('modelSize').textContent =
+                    model.ukuran_mb + ' MB';
+
+                document.getElementById('datasetTotal').textContent =
+                    dataset.total.toLocaleString('id-ID');
+
+                document.getElementById('datasetTrain').textContent =
+                    dataset.train.toLocaleString('id-ID');
+
+                document.getElementById('datasetVal').textContent =
+                    dataset.val.toLocaleString('id-ID');
+
+                document.getElementById('datasetTest').textContent =
+                    dataset.test.toLocaleString('id-ID');
+
+                document.getElementById('modelAccuracy').textContent =
+                    evaluasi.akurasi.toFixed(2) + '%';
+
+                document.getElementById('evaluationTotal').textContent =
+                    evaluasi.jumlah_data_uji + ' gambar';
+
+                document.getElementById('modelInput').textContent =
+                    model.input_size + ' × ' + model.input_size + ' px';
+
+                document.getElementById('modelThreshold').textContent =
+                    model.confidence_threshold + '%';
+
+                renderClasses(result.kelas);
+
+                errorBox.hidden = true;
+
+            } catch (error) {
+                console.error(error);
+                errorBox.hidden = false;
+                errorBox.textContent = error.message;
+            }
+        }
+
+        function renderClasses(classes) {
+            const container = document.getElementById('classList');
+
+            container.innerHTML = classes.map((name, index) => `
+                <div class="class-item">
+                    <span class="class-number">${index + 1}</span>
+                    <strong>${escapeHTML(name)}</strong>
+                    <span class="class-status">Aktif</span>
+                </div>
+            `).join('');
+        }
+
+        function escapeHTML(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[char]);
+        }
+
+        loadDataset();
+    </script>
+
+</body>
+</html>

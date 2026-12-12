@@ -3,10 +3,18 @@ import uuid
 import sqlite3
 from datetime import datetime, timedelta
 import base64
+from flask import session, redirect, url_for
+from werkzeug.security import generate_password_hash, check_password_hash
+from functools import wraps
+from getpass import getpass
 from flask import Flask, render_template, request, jsonify, send_from_directory
 from werkzeug.utils import secure_filename
 from ultralytics import YOLO
 app = Flask(__name__)
+app.secret_key = os.environ.get(
+    'SMARTWASTE_SECRET_KEY',
+    'ganti-dengan-secret-key-acak-yang-panjang'
+)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 SAMPLE_FOLDER = os.path.join(BASE_DIR, 'static', 'samples')
@@ -50,6 +58,13 @@ def init_database():
             created_at TEXT NOT NULL
         )
     """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS admin (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL
+    )
+        """)
 
     conn.commit()
     conn.close()
@@ -85,7 +100,109 @@ def get_db_connection():
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+def login_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'admin_id' not in session:
+            return redirect(url_for('admin_login'))
+
+        return f(*args, **kwargs)
+
+    return decorated_function
+def create_admin():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT COUNT(*) AS total FROM admin")
+    total = cursor.fetchone()['total']
+
+    if total > 0:
+        print("Akun admin sudah tersedia. Tidak membuat akun baru.")
+        conn.close()
+        return
+
+    print("\n=== PEMBUATAN AKUN ADMIN SMARTWASTE ===")
+
+    username = input("Masukkan username admin: ").strip()
+    password = getpass("Masukkan password admin: ")
+    konfirmasi = getpass("Konfirmasi password: ")
+
+    if not username or not password:
+        print("Username dan password tidak boleh kosong.")
+        conn.close()
+        return
+
+    if password != konfirmasi:
+        print("Konfirmasi password tidak cocok.")
+        conn.close()
+        return
+
+    password_hash = generate_password_hash(password)
+
+    cursor.execute("""
+        INSERT INTO admin (username, password)
+        VALUES (?, ?)
+    """, (username, password_hash))
+
+    conn.commit()
+    conn.close()
+
+    print("Akun admin berhasil dibuat!")
+
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+def admin_login():
+
+    if 'admin_id' in session:
+        return redirect(url_for('admin_dashboard_page'))
+
+    pesan = None
+
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "SELECT * FROM admin WHERE username = ?",
+            (username,)
+        )
+
+        admin = cursor.fetchone()
+        conn.close()
+
+        if admin and check_password_hash(admin['password'], password):
+            session.clear()
+            session['admin_id'] = admin['id']
+            session['admin_username'] = admin['username']
+
+            return redirect(url_for('admin_dashboard_page'))
+
+        pesan = 'Username atau password salah.'
+
+    return render_template('admin/login.html', pesan=pesan)
+
+
+@app.route('/admin/logout', methods=['POST'])
+@login_required
+def admin_logout():
+    session.clear()
+    return redirect(url_for('admin_login'))
+@app.route('/admin/dashboard')
+@login_required
+def admin_dashboard_page():
+    return render_template('admin/dashboard.html')
+@app.route('/admin/riwayat')
+@login_required
+def admin_riwayat_page():
+    return render_template('admin/riwayat.html')
 @app.route('/')
+@app.route('/admin/dataset')
+@login_required
+def admin_dataset_page():
+    return render_template('admin/dataset.html')
 def index():
     return render_template('index.html', samples=SAMPLE_DATA)
 @app.route('/deteksi', methods=['GET', 'POST'])
@@ -254,6 +371,7 @@ def predict_api():
 def uploaded_file(filename):
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)   
 @app.route('/api/admin/dashboard', methods=['GET'])
+@login_required 
 def admin_dashboard():
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -316,6 +434,7 @@ def admin_dashboard():
 # ==========================================
 
 @app.route('/api/admin/riwayat', methods=['GET'])
+@login_required
 def admin_riwayat():
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -393,7 +512,83 @@ def admin_riwayat():
         }
     })
 
+
+def hitung_dataset():
+    dataset_path = os.path.join(BASE_DIR, 'dataset_split')
+    hasil = {
+        'train': 0,
+        'val': 0,
+        'test': 0,
+        'total': 0,
+        'per_kelas': {}
+    }
+
+    for split in ['train', 'val', 'test']:
+        split_path = os.path.join(dataset_path, split)
+
+        if not os.path.isdir(split_path):
+            continue
+
+        for kelas in os.listdir(split_path):
+            kelas_path = os.path.join(split_path, kelas)
+
+            if not os.path.isdir(kelas_path):
+                continue
+
+            jumlah = sum(
+                1 for nama in os.listdir(kelas_path)
+                if nama.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))
+            )
+
+            hasil['per_kelas'][kelas] = (
+                hasil['per_kelas'].get(kelas, 0) + jumlah
+            )
+            hasil[split] += jumlah
+
+    hasil['total'] = hasil['train'] + hasil['val'] + hasil['test']
+    return hasil
+
+
+@app.route('/api/admin/dataset', methods=['GET'])
+@login_required
+def admin_dataset_api():
+    ukuran_model = (
+        round(os.path.getsize(MODEL_PATH) / (1024 * 1024), 2)
+        if os.path.isfile(MODEL_PATH) else 0
+    )
+
+    dataset = hitung_dataset()
+
+    return jsonify({
+        'success': True,
+        'model': {
+            'nama': 'YOLOv8n-Classification',
+            'file': 'best.pt',
+            'status': 'Aktif' if model is not None else 'Tidak tersedia',
+            'ukuran_mb': ukuran_model,
+            'input_size': 224,
+            'confidence_threshold': CONFIDENCE_THRESHOLD
+        },
+        'kelas': [
+            'Kardus',
+            'Kaca',
+            'Logam',
+            'Kertas',
+            'Plastik'
+        ],
+        'dataset': dataset,
+        'evaluasi': {
+            'akurasi': 90.53,
+            'jumlah_data_uji': 243
+        }
+    })
+
 if __name__ == '__main__':
     init_database()
-    app.run(debug=True, port=5000)
 
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == 'create-admin':
+        create_admin()
+    else:
+        app.run(debug=True, port=5000)
