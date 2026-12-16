@@ -53,7 +53,7 @@ def get_db_connection():
         from psycopg2.extras import RealDictCursor
         database_url = os.environ['DATABASE_URL']
         # Render/Supabase dapat memberikan URL dengan sslmode yang belum tercantum.
-        if 'sslmode=' not in database_url:
+        if 'sslmode=' not in database_url:  
             database_url += ('&' if '?' in database_url else '?') + 'sslmode=require'
         return psycopg2.connect(database_url, cursor_factory=RealDictCursor)
 
