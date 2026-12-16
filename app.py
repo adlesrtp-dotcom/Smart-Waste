@@ -122,18 +122,39 @@ def init_database():
 
 def simpan_riwayat(image_url, nama_sampah, confidence, saran, sumber):
     conn = get_db_connection()
-    cursor = conn.cursor()
-    execute_query(cursor, """
-        INSERT INTO riwayat_deteksi (
-            image_url, nama_sampah, confidence, saran, sumber, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        image_url, nama_sampah, confidence, saran, sumber,
-        datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    ))
-    conn.commit()
-    conn.close()
+
+    try:
+        cursor = conn.cursor()
+
+        execute_query(cursor, """
+            INSERT INTO public.riwayat_deteksi (
+                image_url,
+                nama_sampah,
+                confidence,
+                saran,
+                sumber,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            image_url,
+            nama_sampah,
+            confidence,
+            saran,
+            sumber,
+            datetime.now()
+        ))
+
+        conn.commit()
+        app.logger.info("Riwayat deteksi berhasil disimpan ke database.")
+
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Gagal menyimpan riwayat deteksi.")
+        raise
+
+    finally:
+        conn.close()
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -401,14 +422,17 @@ def predict_api():
             'saran': saran,
             'image_url': image_url
         })
+    
     except Exception as e:
-        if is_temp and filepath and os.path.exists(filepath):
-            os.remove(filepath)
+        app.logger.exception("ERROR PADA PROSES PREDIKSI ATAU PENYIMPANAN RIWAYAT")
 
-        return jsonify({
-            'success': False,
-            'error': 'Gagal memproses gambar.'
-        }), 500
+    if is_temp and filepath and os.path.exists(filepath):
+        os.remove(filepath)
+
+    return jsonify({
+        'success': False,
+        'error': str(e)
+    }), 500
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)   
@@ -421,14 +445,14 @@ def admin_dashboard():
     # Total seluruh deteksi
     execute_query(cursor, """
         SELECT COUNT(*) AS total
-        FROM riwayat_deteksi
+        FROM public.riwayat_deteksi
     """)
     total_deteksi = cursor.fetchone()['total']
 
     # Jumlah deteksi berdasarkan kategori
     execute_query(cursor, """
         SELECT nama_sampah, COUNT(*) AS jumlah
-        FROM riwayat_deteksi
+        FROM public.riwayat_deteksi
         GROUP BY nama_sampah
         ORDER BY jumlah DESC
     """)
@@ -440,7 +464,7 @@ def admin_dashboard():
     if menggunakan_postgres():
         query_aktivitas = """
             SELECT DATE(created_at) AS tanggal, COUNT(*) AS jumlah
-            FROM riwayat_deteksi
+            FROM public.riwayat_deteksi
             WHERE DATE(created_at) >= CURRENT_DATE - INTERVAL '6 days'
             GROUP BY DATE(created_at)
             ORDER BY tanggal ASC
@@ -448,7 +472,7 @@ def admin_dashboard():
     else:
         query_aktivitas = """
             SELECT DATE(created_at) AS tanggal, COUNT(*) AS jumlah
-            FROM riwayat_deteksi
+            FROM public.riwayat_deteksi
             WHERE DATE(created_at) >= DATE('now', '-6 days', 'localtime')
             GROUP BY DATE(created_at)
             ORDER BY tanggal ASC
@@ -461,7 +485,7 @@ def admin_dashboard():
     # Lima deteksi terbaru
     execute_query(cursor, """
         SELECT *
-        FROM riwayat_deteksi
+        FROM public.riwayat_deteksi
         ORDER BY id DESC
         LIMIT 5
     """)
@@ -530,7 +554,7 @@ def admin_riwayat():
     # Menghitung total data sesuai filter
     execute_query(cursor, f"""
         SELECT COUNT(*) AS total
-        FROM riwayat_deteksi
+        FROM public.riwayat_deteksi
         {where_clause}
     """, params)
 
@@ -539,7 +563,7 @@ def admin_riwayat():
     # Mengambil data riwayat
     execute_query(cursor, f"""
         SELECT *
-        FROM riwayat_deteksi
+        FROM public.riwayat_deteksi
         {where_clause}
         ORDER BY id DESC
         LIMIT ? OFFSET ?
