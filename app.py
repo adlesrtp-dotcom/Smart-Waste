@@ -10,12 +10,13 @@ from getpass import getpass
 from flask import Flask, render_template, request, jsonify, send_from_directory
 from werkzeug.utils import secure_filename
 from ultralytics import YOLO
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE_FOLDER = os.path.join(BASE_DIR, 'uploads', 'templates')
+app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
 app.secret_key = os.environ.get(
     'SMARTWASTE_SECRET_KEY',
     'ganti-dengan-secret-key-acak-yang-panjang'
 )
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 SAMPLE_FOLDER = os.path.join(BASE_DIR, 'static', 'samples')
 MODEL_PATH = os.path.join(BASE_DIR, 'best.pt')
@@ -45,6 +46,11 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 def menggunakan_postgres():
     return bool(os.environ.get('DATABASE_URL'))
+
+
+def tabel_riwayat():
+    # Supabase PostgreSQL memakai schema public; SQLite tidak memiliki schema tersebut.
+    return 'public.riwayat_deteksi' if menggunakan_postgres() else 'riwayat_deteksi'
 if menggunakan_postgres():
     app.logger.info("DATABASE MODE: PostgreSQL / Supabase")
 else:
@@ -122,39 +128,25 @@ def init_database():
 
 def simpan_riwayat(image_url, nama_sampah, confidence, saran, sumber):
     conn = get_db_connection()
-
     try:
         cursor = conn.cursor()
-
-        execute_query(cursor, """
-            INSERT INTO public.riwayat_deteksi (
-                image_url,
-                nama_sampah,
-                confidence,
-                saran,
-                sumber,
-                created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            image_url,
-            nama_sampah,
-            confidence,
-            saran,
-            sumber,
-            datetime.now()
+        query = f"""
+            INSERT INTO {tabel_riwayat()} (
+                image_url, nama_sampah, confidence, saran, sumber, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+        """
+        execute_query(cursor, query, (
+            image_url, nama_sampah, confidence, saran, sumber, datetime.now()
         ))
-
         conn.commit()
-        app.logger.info("Riwayat deteksi berhasil disimpan ke database.")
-
+        app.logger.info('Riwayat deteksi berhasil disimpan.')
     except Exception:
         conn.rollback()
-        app.logger.exception("Gagal menyimpan riwayat deteksi.")
+        app.logger.exception('Gagal menyimpan riwayat deteksi.')
         raise
-
     finally:
         conn.close()
+
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -425,14 +417,16 @@ def predict_api():
     
     except Exception as e:
         app.logger.exception("ERROR PADA PROSES PREDIKSI ATAU PENYIMPANAN RIWAYAT")
+        if is_temp and filepath and os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                app.logger.exception("Gagal menghapus file sementara.")
 
-    if is_temp and filepath and os.path.exists(filepath):
-        os.remove(filepath)
-
-    return jsonify({
-        'success': False,
-        'error': str(e)
-    }), 500
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)   
@@ -443,16 +437,16 @@ def admin_dashboard():
     cursor = conn.cursor()
 
     # Total seluruh deteksi
-    execute_query(cursor, """
+    execute_query(cursor, f"""
         SELECT COUNT(*) AS total
-        FROM public.riwayat_deteksi
+        FROM {tabel_riwayat()}
     """)
     total_deteksi = cursor.fetchone()['total']
 
     # Jumlah deteksi berdasarkan kategori
-    execute_query(cursor, """
+    execute_query(cursor, f"""
         SELECT nama_sampah, COUNT(*) AS jumlah
-        FROM public.riwayat_deteksi
+        FROM {tabel_riwayat()}
         GROUP BY nama_sampah
         ORDER BY jumlah DESC
     """)
@@ -462,17 +456,17 @@ def admin_dashboard():
 
     # Aktivitas deteksi 7 hari terakhir
     if menggunakan_postgres():
-        query_aktivitas = """
+        query_aktivitas = f"""
             SELECT DATE(created_at) AS tanggal, COUNT(*) AS jumlah
-            FROM public.riwayat_deteksi
+            FROM {tabel_riwayat()}
             WHERE DATE(created_at) >= CURRENT_DATE - INTERVAL '6 days'
             GROUP BY DATE(created_at)
             ORDER BY tanggal ASC
         """
     else:
-        query_aktivitas = """
+        query_aktivitas = f"""
             SELECT DATE(created_at) AS tanggal, COUNT(*) AS jumlah
-            FROM public.riwayat_deteksi
+            FROM {tabel_riwayat()}
             WHERE DATE(created_at) >= DATE('now', '-6 days', 'localtime')
             GROUP BY DATE(created_at)
             ORDER BY tanggal ASC
@@ -483,9 +477,9 @@ def admin_dashboard():
     ]
 
     # Lima deteksi terbaru
-    execute_query(cursor, """
+    execute_query(cursor, f"""
         SELECT *
-        FROM public.riwayat_deteksi
+        FROM {tabel_riwayat()}
         ORDER BY id DESC
         LIMIT 5
     """)
@@ -554,7 +548,7 @@ def admin_riwayat():
     # Menghitung total data sesuai filter
     execute_query(cursor, f"""
         SELECT COUNT(*) AS total
-        FROM public.riwayat_deteksi
+        FROM {tabel_riwayat()}
         {where_clause}
     """, params)
 
@@ -563,7 +557,7 @@ def admin_riwayat():
     # Mengambil data riwayat
     execute_query(cursor, f"""
         SELECT *
-        FROM public.riwayat_deteksi
+        FROM {tabel_riwayat()}
         {where_clause}
         ORDER BY id DESC
         LIMIT ? OFFSET ?
