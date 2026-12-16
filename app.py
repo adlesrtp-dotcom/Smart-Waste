@@ -45,6 +45,10 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 def menggunakan_postgres():
     return bool(os.environ.get('DATABASE_URL'))
+if menggunakan_postgres():
+    app.logger.info("DATABASE MODE: PostgreSQL / Supabase")
+else:
+    app.logger.warning("DATABASE MODE: SQLite lokal")
 
 
 def get_db_connection():
@@ -53,7 +57,7 @@ def get_db_connection():
         from psycopg2.extras import RealDictCursor
         database_url = os.environ['DATABASE_URL']
         # Render/Supabase dapat memberikan URL dengan sslmode yang belum tercantum.
-        if 'sslmode=' not in database_url:  
+        if 'sslmode=' not in database_url:
             database_url += ('&' if '?' in database_url else '?') + 'sslmode=require'
         return psycopg2.connect(database_url, cursor_factory=RealDictCursor)
 
